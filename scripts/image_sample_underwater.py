@@ -22,11 +22,25 @@ from guided_diffusion.script_util import (
 )
 th.set_num_threads(1)
 
+
+def prepare_output_dirs(output_dir):
+    output_dirs = {
+        name: os.path.join(output_dir, name)
+        for name in ("gt", "input", "generate")
+    }
+    for directory in output_dirs.values():
+        os.makedirs(directory, exist_ok=True)
+    return output_dirs
+
+
 def main():
     args = create_argparser().parse_args()
 
     dist_util.setup_dist()
     logger.configure()
+
+    output_dirs = prepare_output_dirs(args.output_dir)
+    logger.log(f"saving samples to {os.path.abspath(args.output_dir)}")
 
     logger.log("creating model and diffusion...")
     model, diffusion = create_model_and_diffusion(
@@ -77,8 +91,7 @@ def main():
             image = Image.fromarray(np.uint8(res)).convert('RGB')
             # image.show()
             # timestamp = datetime.datetime.now().strftime("%M-%S")
-            savepath = r'./eval64/gt/{}_{}gt.png'.format(
-                flag, i)
+            savepath = os.path.join(output_dirs["gt"], f"{flag}_{i}gt.png")
             image.save(savepath)
         input_data, _ = next(data)
         style = ((input_data + 1) * 127.5).clamp(0, 255).to(th.uint8)
@@ -89,8 +102,9 @@ def main():
             image = Image.fromarray(np.uint8(res)).convert('RGB')
             # image.show()
             # timestamp = datetime.datetime.now().strftime("%M-%S")
-            savepath = r'./eval64/input/{}_{}input.png'.format(
-                flag, i)
+            savepath = os.path.join(
+                output_dirs["input"], f"{flag}_{i}input.png"
+            )
             image.save(savepath)
 
         input_data = input_data.cuda()
@@ -119,8 +133,9 @@ def main():
             image = Image.fromarray(np.uint8(res)).convert('RGB')
             # image.show()
             # timestamp = datetime.datetime.now().strftime("%M-%S")
-            savepath = r'./eval64/generate/{}_{}generate.png'.format(
-                flag, i)
+            savepath = os.path.join(
+                output_dirs["generate"], f"{flag}_{i}generate.png"
+            )
             image.save(savepath)
         flag += 1
         sample = sample.contiguous()
@@ -163,6 +178,7 @@ def create_argparser():
         model_path="",
         data_dir="",
         data_gt_dir="",
+        output_dir="./eval64",
         deterministic=True,
     )
     defaults.update(model_and_diffusion_defaults())

@@ -31,6 +31,7 @@ events.out.tfevents.*
 *.pth
 *.ckpt
 *.npz
+!/scripts/niqe_pris_params.npz
 
 # Papers, archives, and large binary files
 *.pdf
