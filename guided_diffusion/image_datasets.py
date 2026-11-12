@@ -1,11 +1,17 @@
 import math
 import random
+import signal
 
 from PIL import Image
 import blobfile as bf
 from mpi4py import MPI
 import numpy as np
 from torch.utils.data import DataLoader, Dataset
+
+
+def _ignore_sigint_in_worker(worker_id):
+    """Let the training process handle Ctrl+C and checkpoint saving."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
 def load_data(
@@ -57,11 +63,21 @@ def load_data(
     )
     if deterministic:
         loader = DataLoader(
-            dataset, batch_size=batch_size, shuffle=False, num_workers=1, drop_last=True
+            dataset,
+            batch_size=batch_size,
+            shuffle=False,
+            num_workers=1,
+            drop_last=True,
+            worker_init_fn=_ignore_sigint_in_worker,
         )
     else:
         loader = DataLoader(
-            dataset, batch_size=batch_size, shuffle=True, num_workers=1, drop_last=True
+            dataset,
+            batch_size=batch_size,
+            shuffle=True,
+            num_workers=1,
+            drop_last=True,
+            worker_init_fn=_ignore_sigint_in_worker,
         )
     while True:
         yield from loader

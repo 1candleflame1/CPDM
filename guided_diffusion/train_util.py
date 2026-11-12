@@ -170,8 +170,11 @@ class TrainLoop:
 
     def run_loop(self):
         previous_sigint_handler = signal.getsignal(signal.SIGINT)
+        training_pid = os.getpid()
 
         def request_stop(signum, frame):
+            if os.getpid() != training_pid:
+                return
             if self.stop_requested:
                 logger.log("second Ctrl+C received; exiting immediately.")
                 raise SystemExit(130)
