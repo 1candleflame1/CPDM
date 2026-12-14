@@ -32,3 +32,20 @@ The original 600k teacher already saw the source train split, including the 64 s
 ## Launch environment correction
 
 The first formal student attempt failed before optimizer step 1 on 2026-12-14 at 15:52 because the inherited CUDA visibility selected a GPU with insufficient free memory. The completed 3815-record teacher cache is retained. The pilot now explicitly defaults to physical GPU 2, using CPDM_GPU to override it, and logs CUDA visibility and available device memory at launch. A restart archives the incomplete initial student directory and starts the approved 5000-step arm from the original teacher weights.
+
+## Completed 5000-step pilot review, 2026-12-15
+
+Both arms completed 5000 optimizer steps and validation on 2026-12-14, with the complete pipeline ending at 17:20:55 Asia/Shanghai. Checkpoints ema_5000.pt and student_latest.pt are retained in each arm's output directory for inference and full-state continuation.
+
+| Method | Validation RGB PSNR (dB) | Validation RGB SSIM | Warm forward ms/image |
+| --- | ---: | ---: | ---: |
+| Unenhanced input | 18.48696 | 0.83484 | n/a |
+| DDIM50 teacher | 38.33959 | 0.99167 | 370.34 |
+| Distilled student, 5000 steps | 26.09054 | 0.92797 | 7.64 |
+| GT-only student, 5000 steps | 26.34672 | 0.93421 | 6.92 |
+
+Distillation minus GT-only is -0.25618 dB PSNR and -0.006246 SSIM. On matched validation images distillation wins on PSNR for 24/64 and on SSIM for 5/64. A descriptive paired bootstrap over the 64 images, 10000 resamples with seed 247, gives a 95% percentile interval of [-0.47035, -0.03998] dB for the mean PSNR difference and [-0.007803, -0.004850] for SSIM. These intervals describe image variability in this one training run; additional independent training seeds were not evaluated.
+
+Validation artifacts are val-distill.4W52uB and val-gt.nMlJwa under output/lsui_single_v1. Aggregate paired comparisons are in pilot_comparison.json. The student validation set comes from the original teacher training split; these are validation results. Test evaluation remains reserved for the selected configuration.
+
+The operator authorized the next experiment conditional on good results. This pilot demonstrates improved enhancement over input and approximately 48x faster pure forward inference for the distilled student than DDIM50, but the matched GT-only student has higher PSNR and SSIM. There is currently no demonstrated quality benefit from adding the teacher loss at this budget. Therefore the 20000-step extension was not launched at this review. The available checkpoints allow continuation after a subsequent experiment decision.
