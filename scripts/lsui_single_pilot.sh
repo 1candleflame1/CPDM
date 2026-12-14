@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CPDM_PYTHON=${CPDM_PYTHON:-/data2/huangwei/anaconda3/envs/underwater/bin/python}
-export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-2}
+export CUDA_VISIBLE_DEVICES=${CPDM_GPU:-2}
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 root=output/lsui_single_v1
 mkdir -p "$root"
@@ -14,6 +14,8 @@ trap 'code=$?; if (( code != 0 )); then printf "failed exit=%s at=%s\n" "$code" 
 stage() {
     printf '%s at=%s\n' "$1" "$(date -Is)" | tee "$root/pilot.state"
 }
+printf 'physical_gpu=%s python=%s\n' "$CUDA_VISIBLE_DEVICES" "$CPDM_PYTHON"
+"$CPDM_PYTHON" -c 'import os, torch; print("CUDA_VISIBLE_DEVICES=" + os.environ["CUDA_VISIBLE_DEVICES"], "free/total=" + str(torch.cuda.mem_get_info()), flush=True)'
 stage split
 bash scripts/lsui_single.sh split
 stage cache
