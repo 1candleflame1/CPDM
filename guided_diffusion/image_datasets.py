@@ -4,7 +4,6 @@ import signal
 
 from PIL import Image
 import blobfile as bf
-from mpi4py import MPI
 import numpy as np
 from torch.utils.data import DataLoader, Dataset
 
@@ -42,6 +41,10 @@ def load_data(
     :param random_crop: if True, randomly crop the images for augmentation.
     :param random_flip: if True, randomly flip the images for augmentation.
     """
+    # Single-process adapters also reuse ImageDataset/center_crop_arr. Import
+    # MPI only when constructing the original distributed data loader.
+    from mpi4py import MPI
+
     if not data_dir:
         raise ValueError("unspecified data directory")
     all_files = _list_image_files_recursively(data_dir)

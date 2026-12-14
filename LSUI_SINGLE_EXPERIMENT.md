@@ -1,0 +1,22 @@
+# LSUI single-step experiment
+
+Use the underwater Python environment from the repository root. Set CPDM_PYTHON to its python binary and set CUDA_VISIBLE_DEVICES to one available GPU. All outputs live under output/lsui_single_v1. The 600k EMA teacher must be present at output/ema_0.9999_0600000.pt.
+
+## Protocol and decision points
+
+1. Run `bash scripts/lsui_single.sh split`. The first 64 train names ordered by SHA-256 of "247:<filename>" form the student validation set. The other 3815 train pairs form the student training set. This holdout is drawn from the original teacher training split. Use the original 400 test pairs only after selecting a student.
+2. Run `bash scripts/lsui_single.sh teacher val ddim50` and repeat with ddim1. Both use the same 600k weights, keyed Gaussian noise, seed 247, batch 4, and 64px center crops. Save RGB PSNR, Gaussian RGB SSIM, per-image scores, and inference timing. The input baseline uses the same saved GT. Compare mean per-image scores.
+3. After the operator approves compute, run `bash scripts/lsui_single.sh cache` once. The two student arms share identical cached input, GT, and noise. The cache also contains the 50-step DDIM teacher target.
+4. Pilot two arms sequentially with `bash scripts/lsui_single.sh train distill 5000` and `bash scripts/lsui_single.sh train gt 5000`. Both use the same teacher initialization, seed, order, AdamW, learning rate 1e-5, batch 4, microbatch 1, EMA 0.999 and fixed terminal timestep. Loss weights (teacher L1, GT L1, GT SSIM loss) are (1,1,0.1) versus (0,1,0.1).
+5. After each arm reaches its target, evaluate with `bash scripts/lsui_single.sh eval val distill` or `gt`. Preserve its EMA file before extending, e.g. `ln output/lsui_single_v1/distill/student.pt output/lsui_single_v1/distill/ema_5000.pt` after confirming saved_step=5000. Atomic replacement of student.pt keeps the hard link valid. Compare validation PSNR first, SSIM as tie-breaker. Inspect low-PSNR cases and compare both arms at the same budget. If extending, repeat at 20000 and 50000 total steps and preserve their EMA files. The operator selects the budget.
+6. For final evaluation run `bash scripts/lsui_single.sh eval test ddim50` and repeat with ddim1. For each selected student use e.g. `CPDM_STUDENT=output/lsui_single_v1/distill/ema_5000.pt bash scripts/lsui_single.sh eval test distill`. Each evaluation gets a unique directory. Report the 400-image scores and the 395-image sensitivity analysis excluding five previously flagged GT matches. Compare forward time at identical batch size on the same GPU, excluding two warmup batches. Historical eval64 uses a different sampling protocol.
+
+## Disconnect and restart
+
+Run the commands inside tmux. On EDANet, attach with `tmux attach -t CPDM_single_v1`; Ctrl-b then d detaches. A lost SSH connection leaves the server process running. After a server restart, enter the repository in a new tmux session and restore the environment settings. Reissue the same cache or train command. Cache continues at the first missing atomic record. Training automatically loads student_latest.pt, including the model, EMA, optimizer, Torch RNG, sampler step and configuration signature. The target is a total step count. Checkpoints are saved after step 1, every 250 steps, on graceful termination and on reaching the target. A hard stop can replay up to one checkpoint interval. Appended console and JSONL logs can include replayed steps. Use the latest entry for a repeated step. An interrupted initial save is archived before a fresh start. Training and cache writers using the wrapper have per-run locks.
+
+## Preflight on one shared RTX 4090
+
+64 student-validation images: unenhanced 18.487 dB / 0.83484 SSIM, DDIM50 38.340 / 0.99167, DDIM1 6.135 / 0.03950. Warm forward times were 370.34 and 7.60 ms/image for DDIM50 and DDIM1. The 50-step cache for 3815 images is estimated at 25-40 min. A disposable batch-4, microbatch-1 cached student probe took 0.39-0.48 s per warm optimizer step. Allow 40-60 min per 5000-step arm or 6-9 h per 50000-step arm, including checkpoint I/O and moderate contention. Do not add pilot time to an extended run from the pilot checkpoint.
+
+GPU restart rehearsal: after step 6 the process was killed with SIGKILL. The step-4 checkpoint replayed steps 5 and 6 and completed step 8. A cache with four of twelve records resumed at 4 and produced the same final manifest. Ten adapter unit tests passed. No formal student was trained in preflight.
