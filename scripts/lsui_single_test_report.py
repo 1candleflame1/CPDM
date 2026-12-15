@@ -27,7 +27,13 @@ for method in methods:
     if timing['cuda_visible_devices'] != protocol['physical_gpu']:
         raise ValueError('Mismatched CUDA device')
     per_image[method] = records
-    summary.append(dict(method=method, images=400, psnr=scores['generate_psnr'],
+    psnr_values = np.array([float(r['generate_psnr']) for r in records.values()])
+    summary.append(dict(method=method, images=400,
+                        mean_mse=float(np.mean(10 ** (-psnr_values / 10))),
+                        psnr_p10=float(np.quantile(psnr_values, .1)),
+                        psnr_median=float(np.median(psnr_values)),
+                        psnr_min=float(psnr_values.min()), below_20db=int((psnr_values < 20).sum()),
+                        psnr=scores['generate_psnr'],
                         ssim=scores['generate_ssim'], psnr_395=reduced['generate_psnr'],
                         ssim_395=reduced['generate_ssim'], nfe=timing['nfe_per_image'],
                         forward_ms=timing['ms_per_image'],
@@ -36,7 +42,11 @@ for method in methods:
     for metric in ['input_psnr', 'input_ssim']:
         if abs(scores[metric] - json.loads((root / methods[0] / 'scores.json').read_text())[metric]) > 1e-9:
             raise ValueError('Input baseline mismatch')
-write_json(dict(protocol=protocol, methods=summary), root / 'summary.json')
+baseline = json.loads((root / 'distill' / 'scores.json').read_text())
+baseline_395 = json.loads((root / 'distill' / 'scores_395.json').read_text())
+input_baseline = dict(images=400, psnr=baseline['input_psnr'], ssim=baseline['input_ssim'],
+                      psnr_395=baseline_395['input_psnr'], ssim_395=baseline_395['input_ssim'])
+write_json(dict(protocol=protocol, input_baseline=input_baseline, methods=summary), root / 'summary.json')
 with (root / 'summary.csv').open('w', newline='') as handle:
     writer = csv.DictWriter(handle, fieldnames=summary[0])
     writer.writeheader()
@@ -80,12 +90,19 @@ fixed = sorted(keys, key=lambda k: hashlib.sha256(('247:'+k).encode()).digest())
 worst = sorted(keys, key=lambda k: float(per_image['distill'][k]['generate_psnr']))[:6]
 contact_sheet(fixed, 'comparison_fixed.png')
 contact_sheet(worst, 'comparison_worst_distill.png')
-lines = ['Matched 400-image LSUI test, 64px center crop, seed 247, batch 4.', '',
-         '| Method | PSNR | SSIM | PSNR (395) | SSIM (395) | Forward ms/image | Pipeline ms/image | Peak allocated MiB |',
-         '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |']
+lines = ['Matched 400-image LSUI test, 64px center crop, seed 247, batch 4.',
+         f"Unenhanced input baseline: {input_baseline['psnr']:.4f} dB PSNR, {input_baseline['ssim']:.6f} SSIM.", '',
+         '| Method | PSNR | SSIM | Mean MSE | PSNR (395) | SSIM (395) | Forward ms/image | Pipeline ms/image | Peak allocated MiB |',
+         '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |']
 for r in summary:
-    lines.append(f"| {r['method']} | {r['psnr']:.4f} | {r['ssim']:.6f} | {r['psnr_395']:.4f} | {r['ssim_395']:.6f} | {r['forward_ms']:.3f} | {r['pipeline_ms']:.3f} | {r['peak_allocated_mib']:.1f} |")
-lines += ['', 'Student checkpoints are the fixed 50000-step EMA weights selected from validation.',
+    lines.append(f"| {r['method']} | {r['psnr']:.4f} | {r['ssim']:.6f} | {r['mean_mse']:.7f} | {r['psnr_395']:.4f} | {r['ssim_395']:.6f} | {r['forward_ms']:.3f} | {r['pipeline_ms']:.3f} | {r['peak_allocated_mib']:.1f} |")
+lines += ['', '| Method | PSNR 10th percentile | Median PSNR | Minimum PSNR | Images below 20 dB |',
+          '| --- | ---: | ---: | ---: | ---: |']
+for r in summary:
+    lines.append(f"| {r['method']} | {r['psnr_p10']:.3f} | {r['psnr_median']:.3f} | {r['psnr_min']:.3f} | {r['below_20db']} |")
+lines += ['', 'PSNR averages per-image dB scores. Mean MSE averages squared RGB errors in [0,1]. Their rankings can differ when methods have different hard failures.',
+          'The students have the same architecture and operation count. Small measured timing differences between them should be treated as run variability.',
+          'Student checkpoints are the fixed 50000-step EMA weights selected from validation.',
           'All arms share the same keyed Gaussian initial noise. DDPM uses the original p_sample_loop with separately seeded transition noise. Its initial Gaussian noise differs from the historical script uniform-noise convention.',
           'Pipeline time covers input decode, keyed noise, transfers, forward, PNG encoding and writes. Model loading, warmup, reference export, progress saves and metric computation are excluded.',
           'The shared RTX 4090 runs arms sequentially. Other server workloads can affect timing. GPU identity, hashes, full-state progress, per-image scores and warmup configuration are retained.',

@@ -73,3 +73,65 @@ Run or resume with CPDM_GPU=0 bash scripts/lsui_single_test.sh inside tmux. Per-
 Forward timing is synchronized and excludes warmup, loading, transfers and PNG I/O. Pipeline timing includes input decoding, keyed noise generation, transfers, forward inference, output conversion and PNG writes. Reference exports, model loading, progress saves and scoring are excluded from both per-image timing scopes. Two warmup batches precede each arm or resumed segment. Peak allocated CUDA memory is recorded. All five arms share the same preprocessing and postprocessing. The 395-image sensitivity subset is fixed before evaluation by the prior similarity audit. Shared-server load can affect speed ratios.
 
 Ten existing adapter tests passed, and all five arms completed an independent one-image smoke run before full testing. The full test uses separate directories and two warmup batches. Formal inference includes approximately two 1000-step runs, so allow roughly 2-3 hours on the currently shared server; this is a runtime estimate rather than a deadline.
+
+## Completed matched held-out test, 2026-12-16
+
+All five arms completed 400 test images at 03:23:15 Asia/Shanghai. The models, seed 247, physical GPU 0, FP32 execution, batch size 4 and 64px center-crop preprocessing were fixed. The 1000-step DDPM arm used the original p_sample_loop with shared Gaussian initial noise and seeded transition noise. Its initialization differs from the historical uniform-noise script.
+
+| Method | PSNR | SSIM | Mean MSE | PSNR 395 | SSIM 395 | Forward ms/image | Pipeline ms/image |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ddpm1000 | 30.5392 | 0.958365 | 0.0028151 | 30.4139 | 0.959355 | 6893.289 | 6897.911 |
+| ddim1000 | 30.1464 | 0.956536 | 0.0032364 | 30.1057 | 0.957617 | 6693.002 | 6697.628 |
+| ddim50 | 29.4558 | 0.953372 | 0.0037276 | 29.4452 | 0.954543 | 341.415 | 346.010 |
+| distill | 28.4790 | 0.951925 | 0.0032064 | 28.4396 | 0.953205 | 6.573 | 10.909 |
+| gt | 28.5943 | 0.953306 | 0.0031344 | 28.5514 | 0.954552 | 6.937 | 11.525 |
+
+The distilled student is 51.9x faster than DDIM50 for pure forward execution and 31.7x for the measured input-to-PNG pipeline. Against DDPM1000 these ratios are 1048.7x and 632.3x. Its mean per-image PSNR is lower by 0.977 dB and 2.060 dB respectively. Model loading, warmup, reference export, progress saves and metric computation are outside these timing scopes.
+
+GT-only has 0.115 dB higher mean PSNR than distillation. The paired image-bootstrap interval for distillation minus GT-only PSNR is [-0.250, 0.025] dB, spanning zero. The SSIM difference is -0.001380 with interval [-0.002189, -0.000553]. These describe a single trained pair of models and fixed inference seed.
+
+Hard cases change metric rankings. DDIM50 has 41 images below 20 dB, compared with 33 for the distilled student and 32 for GT-only. Mean MSE is lower for the students than DDIM50 even though average per-image PSNR is higher for DDIM50. DDPM1000 has the best mean MSE and 29 images below 20 dB. Both metrics and tail statistics are retained in the report.
+
+The old 64-image student validation set comes from the original teacher training split. Its teacher score of 38.34 dB and student score of 30.65 dB belong to that cohort. The new numbers above belong to the independent test split, including the documented five similar samples and its fixed 395-image sensitivity subset.
+
+Error decomposition attributes 72.47% of the distilled student total test MSE to per-image global RGB mean bias, with median per-image bias fraction 53.71%. The corresponding aggregate fraction on student validation is 64.75%. This motivates a controlled color/brightness supervision experiment. Fixed hash-selected examples and the six lowest student-PSNR images are exported for visual review.
+
+Changing inference noise seed from 247 to 248 changes student-validation PSNR by +0.156 dB for distillation and -0.00047 dB for GT-only. Mean absolute output changes are 1.71 and 1.12 RGB levels. On the fixed 64 training-image subset the changes are +0.172 and -0.277 dB. This two-seed diagnostic supports monitoring noise robustness rather than assuming severe fixed-noise memorization.
+
+Ten adapter unit tests and five one-image sampler smoke runs passed. Independent float64 NumPy verification on all five 400-image output sets gives maximum absolute PSNR differences below 0.0000014 dB and SSIM differences below 0.000026. In an eight-image DDPM resume regression, execution exited after writing the second batch images but before committing its progress. Resuming from the four-image checkpoint produced PNGs byte-identical to the uninterrupted eight-image control.
+
+Artifacts are in output/lsui_single_test_v1, including report.md, summary.csv/json, protocol.json, paired_comparisons.json, error_decomposition.json, independent_metric_check.json, resume_verification.json, quality_speed.png/svg and two contact sheets. The matched_test tmux window retains its output after completion.
+
+## Validation-only precision exploration
+
+The same distilled 50000-step EMA was checked on the 64 student-validation images. The checkpoint file was read without updating its parameters. Output quantization used float32 in all paths. Each timing probe used ten warmup forwards and 100 measured repetitions on physical GPU 0.
+
+| Precision path | Validation PSNR | SSIM | Batch 1 P50 ms | Batch 1 P95 ms | Batch 4 mean ms/image |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| fp32 | 30.651629 | 0.968533 | 23.970 | 28.441 | 6.792 |
+| amp_fp16 | 30.652018 | 0.968516 | 32.595 | 38.268 | 9.119 |
+| static_conv_fp16 | 30.650835 | 0.968523 | 30.922 | 40.251 | 8.574 |
+
+Both tested half-precision paths were slower than eager FP32 at this small fixed resolution. Further acceleration needs profiling and a measured implementation improvement. The formal 400-image comparison above used FP32 throughout. The precision results also show why batch-4 average milliseconds per image and batch-1 latency must be reported separately.
+
+Source inspection found the content projections fixed to 128/256/384/512 channels and encoder block indices 3/7/11/15. They operate on the underwater input. A lightweight student requires consistent channel and injection-position adaptation. Feature distillation should study fused encoder features rather than treating the four linear RGB projections alone as a rich teacher representation.
+
+## Proposed next experiments in planning mode
+
+The next training phase is pending review of this plan and budget. The objective is a better quality/latency tradeoff for a single-forward CPDM student.
+
+1. Profile batch-1 eager FP32 to locate convolution, normalization/cast and launch overhead. Test caching the fixed terminal time embedding and compiled/CUDA-graph execution with equivalent outputs. Allow approximately 30-60 minutes for implementation and feasibility benchmarking. A proposed useful gain is at least 20% lower batch-1 P50 latency with P95 at or below the current 28.44 ms, while validation PSNR changes by at most 0.05 dB and SSIM by at most 0.001.
+2. Run a small quality experiment using the existing 50-step cache. Initialize every arm from the same best-validation GT-only 50000-step EMA, create independent fine-tuning phase directories and reset the optimizer identically. Train each arm for 5000 additional steps, using batch 4, microbatch 1, lr 1e-5, EMA 0.999, identical seed and data order. The normalized loss is (1-alpha)*L1(student,GT) + alpha*L1(student,teacher) + 0.1*(1-SSIM(student,GT)) + gamma*L1(spatial_mean_RGB(student),spatial_mean_RGB(GT)).
+
+| Arm | alpha, teacher mixture | gamma, global-color loss | Purpose |
+| --- | ---: | ---: | --- |
+| A | 0 | 0 | Equal-budget GT continuation control |
+| B | 0.1 | 0 | Test weak teacher supervision |
+| C | 0 | 0.1 | Isolate global-color supervision |
+| D | 0.1 | 0.1 | Test their combined effect |
+
+The four-arm budget is approximately 3-4 GPU hours including checkpoint I/O and validation. Evaluate matching stage checkpoints every 1000 steps on the 64 student-validation images with both fixed inference seeds 247 and 248. Select using validation PSNR and SSIM together with mean MSE and low-PSNR tail behavior. Repeat promising comparisons with additional training seeds before a major acceptance test.
+3. Check 100- and 250-step deterministic DDIM teachers on validation as a short separate sampling study, approximately 5-10 minutes of evaluation. Keep teacher-step changes separate from the four-arm loss experiment. Generate a new full teacher cache only after a student experiment justifies the cost.
+4. After latency profiling and quality supervision are established, design a smaller student with the four content-compensation paths adapted to its depth/width. Compare GT supervision, RGB output distillation and fused encoder-feature distillation on the same small architecture. Establish runtime and training cost with a short benchmark before proposing its full budget.
+
+Every new training phase must retain atomic full-state checkpoints, EMA, optimizer, RNG and sampler position, parent-checkpoint hashes and data/loss configuration. Check compatibility with existing checkpoints when extending the trainer. Use tmux and a dedicated explicit physical GPU setting. Keep all frozen baseline artifacts and use new directories for new configurations. Student validation guides model selection, and the 400-image benchmark is used for fixed-candidate stage acceptance.
